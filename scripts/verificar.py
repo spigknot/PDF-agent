@@ -118,6 +118,14 @@ def teste_consolidacao():
                 "" if ok else saida.strip().splitlines()[-1][:120])
 
 
+def teste_cmap_truetype():
+    """cmap de TrueType simples: /WinAnsiEncoding -> (3,1), sem /Encoding -> (3,0)."""
+    rc, saida = roda([PY, os.path.join(RAIZ, "tests", "test_cmap_truetype.py")])
+    ok = rc == 0 and "TUDO OK" in saida
+    return item("cmap TrueType simples (ISO 32000-1)", ok,
+                "" if ok else saida.strip().splitlines()[-1][:120])
+
+
 def teste_coleta_fontes():
     """Coleta de fontes: pacote/pool x serial tem de dar o MESMO retrato.
 
@@ -201,7 +209,8 @@ def main():
 
     print("== verificacao do compressor ==  (%s)" % RAIZ)
     resultados = [teste_niveis(), teste_exit_code(), teste_cli(), teste_launcher(),
-                  teste_consolidacao(), teste_coleta_fontes(), teste_dpi_pacotes(),
+                  teste_consolidacao(), teste_cmap_truetype(), teste_coleta_fontes(),
+                  teste_dpi_pacotes(),
                   teste_executavel(), teste_progresso(), teste_menu_contexto(),
                   teste_menu_migracao(),
                   teste_updater_ui(),

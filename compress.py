@@ -54,7 +54,7 @@ _sem_risco_kernel = False
 _CLIPADOS = set()
 
 # Versao do aplicativo (mostrada por --version e usada no build do .exe)
-VERSAO = "1.3.6"
+VERSAO = "1.3.7"
 
 LEVELS = {
     # Low (0): base = perfil Default (tudo desligado) + overrides abaixo.
@@ -3820,7 +3820,45 @@ def _merge_subset_fontes(pdf, log):
                 return str(enc.get("/BaseEncoding", "/WinAnsiEncoding"))
         except Exception:
             pass
-        return "/WinAnsiEncoding" if m["tipo"] == "simple" else None
+        return None
+
+    def _eh_simbolica(m):
+        """ISO 32000-1 §9.6.6.4: TrueType simples sem /Encoding e' simbolica
+        (cmap 3,0 com 0xF000+codigo). Com /Encoding (/WinAnsiEncoding,
+        /MacRomanEncoding ou Dict) e' nao-simbolica e EXIGE cmap (3,1) Unicode
+        — sem (3,1), Adobe Acrobat / Edge Acrobat / PDF.js (Firefox) deixam o
+        texto 100% invisivel embora selecionavel."""
+        if m["tipo"] != "simple":
+            return False
+        try:
+            return m["fo"].get("/Encoding") is None
+        except Exception:
+            return False
+
+    def _diff_unicodes(m):
+        """Mapa {codigo: unicode} para entradas de /Differences (se houver)."""
+        out = {}
+        try:
+            enc = m["fo"].get("/Encoding")
+            if enc is None or isinstance(enc, Name):
+                return out
+            diff = enc.get("/Differences")
+            if diff is None:
+                return out
+            from fontTools.agl import AGL2UV
+            code = None
+            for el in diff:
+                if isinstance(el, int):
+                    code = int(el)
+                else:
+                    if code is not None:
+                        u = AGL2UV.get(str(el).lstrip("/"))
+                        if u is not None:
+                            out[code] = int(u)
+                    code = (code or 0) + 1
+        except Exception:
+            pass
+        return out
 
     def _cod2glifo(m, tt):
         """{codigo: (nome do glifo, caracter)} do que essa copia realmente usa.
@@ -3882,8 +3920,8 @@ def _merge_subset_fontes(pdf, log):
             m["raw"] = m["fd"][m["fkey"]].read_bytes()
         except Exception:
             continue
-        grupos.setdefault((m["tipo"], _base_norm(m["fo"]), _cidinfo(m)),
-                          []).append(m)
+        grupos.setdefault((m["tipo"], _base_norm(m["fo"]), _cidinfo(m),
+                           _eh_simbolica(m)), []).append(m)
 
     def _conflita(item, membros_g):
         """Mesmo codigo com caractere ou DESENHO diferente impede a fusao.
@@ -3990,15 +4028,17 @@ def _merge_subset_fontes(pdf, log):
                 continue
             total_antes = sum(len(m["raw"]) for m, _t, _c in membros_g)
             tem_cid = any(m["tipo"] == "cid" for m, _t, _c in membros_g)
-            # no CID o cmap nao e' usado (o /CIDToGIDMap manda); nos simples
-            # o leitor procura 0xF000+codigo quando a fonte e' simbolica
+            # no CID o cmap nao e' usado (o /CIDToGIDMap manda); nos simples:
+            # - simbolica (sem /Encoding): cmap (3,0) com 0xF000+codigo
+            # - nao-simbolica (com /Encoding): cmap (3,1) com Unicode real
             pares_cmap = {}
             if not tem_cid:
                 for m, tt, mapa in membros_g:
+                    simbolica = _eh_simbolica(m)
                     enc = _enc_base(m)
-                    simbolica = enc is None or enc == "/WinAnsiEncoding"
-                    tab = {} if simbolica else (_tabela_base(enc) or {})
-                    for cod in mapa:
+                    tab = {} if simbolica else (_tabela_base(enc or "/WinAnsiEncoding") or {})
+                    diff_u = {} if simbolica else _diff_unicodes(m)
+                    for cod, (_nm_orig, u_orig) in mapa.items():
                         nome_final = cod2final.get(int(cod))
                         if not nome_final:
                             continue
@@ -4006,7 +4046,11 @@ def _merge_subset_fontes(pdf, log):
                             if 0 <= int(cod) <= 0xFF:
                                 pares_cmap[0xF000 + int(cod)] = nome_final
                         else:
-                            uu = tab.get(int(cod))
+                            uu = diff_u.get(int(cod))
+                            if uu is None:
+                                uu = tab.get(int(cod))
+                            if uu is None and u_orig is not None and 0 < int(u_orig) < 0xF000:
+                                uu = int(u_orig)
                             if uu:
                                 pares_cmap[int(uu)] = nome_final
             nomes = sorted(set(cod2final.values()))
