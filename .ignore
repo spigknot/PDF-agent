@@ -1,0 +1,18 @@
+# Contexto de busca (ripgrep do harness) — nao e .gitignore.
+#
+# Objetivo: manter binarios versionados fora da busca textual sem esconder
+# fonte que o agente precisa ler. Gerados (`dist/`, `build/`, `__pycache__/`,
+# `*.log`, `release/*`) ja estao no `.gitignore` e nao existem num checkout
+# limpo — nao duplicar aqui, pois padrao sem alvo existente reprova no gate.
+#
+# REGRA DURA: fonte grande editada a mao NUNCA fica fora da busca.
+# `compress.py` excede 200 KB e e fonte primaria editada a mao; por isso entra
+# como allowlist explicita (`!`) auditada pelo gate `scripts/check_module_map.py`.
+
+# Ativos binarios versionados (icones e capturas de tela da doc).
+*.png
+*.ico
+
+# ---------------------------------------------------------------------------
+# Allowlist: fonte grande editada a mao, precisa permanecer pesquisavel.
+!compress.py

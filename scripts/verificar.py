@@ -186,6 +186,20 @@ def teste_updater_ui():
                 "" if ok else saida.strip().splitlines()[-1][:120])
 
 
+def teste_mapa():
+    """Mapa de módulos (MODULE-MAP.md, AGENTS.md, .ignore e contrato)."""
+    rc1, s1 = roda([PY, os.path.join(RAIZ, "scripts", "check_module_map.py")])
+    if rc1 != 0:
+        linhas = s1.strip().splitlines()
+        return item("mapa de módulos (MODULE-MAP + AGENTS)", False,
+                    linhas[0][:120] if linhas else "rc=%d" % rc1)
+    rc2, s2 = roda([PY, os.path.join(RAIZ, "tests", "test_module_map.py")])
+    ok = rc2 == 0 and "TUDO OK" in s2
+    linhas = s2.strip().splitlines()
+    return item("mapa de módulos (MODULE-MAP + AGENTS)", ok,
+                "" if ok else (linhas[-1][:120] if linhas else "rc=%d" % rc2))
+
+
 def teste_paridade_lab():
     """Tamanho + texto + render no documento de estresse (lab/processo.pdf)."""
     rc, saida = roda([PY, os.path.join(RAIZ, "tests", "test_paridade_lab.py")],
@@ -208,7 +222,7 @@ def main():
     args = ap.parse_args()
 
     print("== verificacao do compressor ==  (%s)" % RAIZ)
-    resultados = [teste_niveis(), teste_exit_code(), teste_cli(), teste_launcher(),
+    resultados = [teste_mapa(), teste_niveis(), teste_exit_code(), teste_cli(), teste_launcher(),
                   teste_consolidacao(), teste_cmap_truetype(), teste_coleta_fontes(),
                   teste_dpi_pacotes(),
                   teste_executavel(), teste_progresso(), teste_menu_contexto(),

@@ -1,14 +1,14 @@
-"""menu — tela única do botão direito: Comprimir ou Dividir.
+"""menu — tela única compacta em seções do botão direito: Comprimir e Dividir.
 
 O registro (instalador/PDFagent.iss) tem UM item "PDFagent" que chama
-`PDFagent.exe menu "%1"`. Esta tela pergunta o mínimo, em telas separadas:
+`PDFagent.exe menu "%1"`. A janela abre direto com uma seção por ferramenta
+(extensível para novas seções no futuro), sem telas intermediárias:
 
-  1. escolha: dois botões grandes, [Comprimir] e [Dividir], sem texto extra;
-  2a. comprimir → nível (low / recommended / extreme) → progresso;
-  2b. dividir → limite em MB (1,6) + caixa "Comprimir antes" (+ nível) → progresso.
+  • Seção Comprimir: botão-ícone + dropdown de nível (Baixo / Médio / Alto; padrão Médio).
+  • Seção Dividir:   botão-ícone + limite em MB (1,6) + Comprimir antes + nível.
 
+Clicar no botão de qualquer seção dispara a operação direto na tela de progresso.
 O motor é o mesmo de sempre: `compress._in_place` e `commands.split.dividir`.
-`commands.split.main --avisar` continua existindo (CLI/shim); só o menu usa isto.
 """
 import os
 import queue
@@ -22,8 +22,18 @@ _RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _RAIZ not in sys.path:
     sys.path.insert(0, _RAIZ)
 
-#: o que cada tela devolve para quem chamou
+#: valores internos aceitos pelo motor / CLI
 NIVEIS = ("low", "recommended", "extreme")
+
+#: pares (valor interno, rótulo exibido na UI)
+NIVEL_OPCOES = (
+    ("low", "Baixo"),
+    ("recommended", "Médio"),
+    ("extreme", "Alto"),
+)
+NIVEL_PARA_ROTULO = dict(NIVEL_OPCOES)
+ROTULO_PARA_NIVEL = {rotulo: valor for valor, rotulo in NIVEL_OPCOES}
+ROTULOS_NIVEL = tuple(rotulo for _, rotulo in NIVEL_OPCOES)
 
 
 def _progresso():
@@ -62,9 +72,10 @@ def executar_divisao(entrada, limite_mb, comprimir, nivel, log):
     if nivel not in NIVEIS:
         raise ValueError("nível inválido: %s" % nivel)
     limite = int(round(limite_mb * 1048576))
+    rotulo = NIVEL_PARA_ROTULO.get(nivel, nivel)
     log("dividindo %s (limite %.1f MB, compressão %s)"
         % (os.path.basename(entrada), limite_mb,
-           nivel if comprimir else "desligada"))
+           rotulo if comprimir else "desligada"))
     try:
         r = splitmod.dividir(entrada, limite, comprimir=comprimir,
                              nivel=nivel, destino=None, log=log)
@@ -108,13 +119,27 @@ def _png(nome):
     return None
 
 
+def _resumo_arquivo(entrada, max_nome=34):
+    nome = os.path.basename(entrada)
+    if len(nome) > max_nome:
+        nome = nome[:max_nome - 1].rstrip() + "…"
+    try:
+        tamanho = os.path.getsize(entrada) / 1048576.0
+        return "%s  ·  %.1f MB" % (nome, tamanho)
+    except OSError:
+        return nome
+
+
 class Janela:
-    COR_FUNDO = "#F4F5FA"
+    COR_FUNDO = "#F5F7FB"
     COR_CARTAO = "#FFFFFF"
-    COR_TEXTO = "#1F2430"
-    COR_SUB = "#6B7280"
-    COR_ACENTO = "#3445C8"
+    COR_BORDA = "#E2E8F0"
+    COR_TEXTO = "#0F172A"
+    COR_SUB = "#64748B"
+    COR_ACENTO = "#4F46E5"
+    COR_ACENTO_DIV = "#0D9488"
     COR_ACENTO_FG = "#FFFFFF"
+    COR_ERRO = "#B42318"
 
     def __init__(self, entrada):
         import tkinter as tk
@@ -130,6 +155,7 @@ class Janela:
         self.fracao_com_compressao = False
 
         self._tk = tk
+        self._ttk = ttk
         self.raiz = tk.Tk()
         self.raiz.title("PDFagent")
         icone = _icone_app()
@@ -138,7 +164,6 @@ class Janela:
                 self.raiz.iconbitmap(icone)
             except Exception:
                 pass
-        self.raiz.geometry("560x440")
         self.raiz.resizable(False, False)
         self.raiz.configure(bg=self.COR_FUNDO)
         try:
@@ -146,69 +171,105 @@ class Janela:
         except Exception:
             pass
         self.raiz.protocol("WM_DELETE_WINDOW", self._fechar)
+        self.raiz.bind("<Escape>", lambda _e: self._fechar())
 
-        self.nivel_c = tk.StringVar(value="recommended")
         pg = _progresso()
+        self.nivel_c = tk.StringVar(value="recommended")
+        self.nivel_c_rotulo = tk.StringVar(value=NIVEL_PARA_ROTULO["recommended"])
         self.limite = tk.StringVar(value="%.1f" % pg.LIMITE_PADRAO_MB)
         self.chk_comprimir = tk.BooleanVar(value=False)
         self.nivel_d = tk.StringVar(value="recommended")
+        self.nivel_d_rotulo = tk.StringVar(value=NIVEL_PARA_ROTULO["recommended"])
 
-        estilo = ttk.Style(self.raiz)
+        self._liga_nivel(self.nivel_c, self.nivel_c_rotulo)
+        self._liga_nivel(self.nivel_d, self.nivel_d_rotulo)
+
+        self._configura_estilo()
+
+        topo = tk.Frame(self.raiz, bg=self.COR_FUNDO)
+        topo.pack(fill="x", padx=12, pady=(10, 0))
+        tk.Label(topo, text=_resumo_arquivo(entrada), bg=self.COR_FUNDO,
+                 fg=self.COR_SUB, font=("Segoe UI", 9)).pack(side="left")
+        self.lbl_tempo = tk.Label(topo, text="", bg=self.COR_FUNDO,
+                                  fg=self.COR_SUB, font=("Consolas", 9))
+        self.lbl_tempo.pack(side="right", padx=(8, 0))
+
+        self.corpo = tk.Frame(self.raiz, bg=self.COR_FUNDO)
+        self.corpo.pack(fill="both", expand=True, padx=12, pady=(8, 12))
+
+        self._img_comprimir = _png("btn_comprimir.png")
+        self._img_dividir = _png("btn_dividir.png")
+
+        self._tela_escolha()
+
+    def _liga_nivel(self, var_valor, var_rotulo):
+        """Mantém sincronizados o valor interno (low/recommended/extreme) e o rótulo."""
+        trava = [False]
+
+        def do_rotulo(*_):
+            if trava[0]:
+                return
+            trava[0] = True
+            try:
+                val = ROTULO_PARA_NIVEL.get(var_rotulo.get())
+                if val:
+                    var_valor.set(val)
+            finally:
+                trava[0] = False
+
+        def do_valor(*_):
+            if trava[0]:
+                return
+            trava[0] = True
+            try:
+                rot = NIVEL_PARA_ROTULO.get(var_valor.get())
+                if rot:
+                    var_rotulo.set(rot)
+            finally:
+                trava[0] = False
+
+        var_rotulo.trace_add("write", do_rotulo)
+        var_valor.trace_add("write", do_valor)
+
+    def _configura_estilo(self):
+        estilo = self._ttk.Style(self.raiz)
         try:
             estilo.theme_use("clam")
         except Exception:
             pass
         estilo.configure("TFrame", background=self.COR_FUNDO)
+        estilo.configure("Card.TFrame", background=self.COR_CARTAO)
         estilo.configure("TLabel", background=self.COR_FUNDO,
-                         foreground=self.COR_TEXTO, font=("Segoe UI", 10))
-        estilo.configure("Titulo.TLabel", font=("Segoe UI Semibold", 14))
-        estilo.configure("Tempo.TLabel", foreground=self.COR_SUB,
-                         font=("Consolas", 11))
-        estilo.configure("Sub.TLabel", foreground=self.COR_SUB)
-        estilo.configure("TRadiobutton", background=self.COR_FUNDO,
-                         font=("Segoe UI", 10))
-        estilo.configure("TCheckbutton", background=self.COR_FUNDO,
-                         font=("Segoe UI", 10))
-        estilo.configure("TSpinbox", font=("Segoe UI", 11))
-        estilo.configure("TProgressbar", background=self.COR_ACENTO)
-
-        topo = tk.Frame(self.raiz, bg=self.COR_FUNDO)
-        topo.pack(fill="x", padx=20, pady=(16, 0))
-        tk.Label(topo, text="PDFagent", bg=self.COR_FUNDO, fg=self.COR_TEXTO,
-                 font=("Segoe UI Semibold", 14)).pack(side="left")
-        self.lbl_tempo = tk.Label(topo, text="", bg=self.COR_FUNDO,
-                                  fg=self.COR_SUB, font=("Consolas", 11))
-        self.lbl_tempo.pack(side="right")
-        try:
-            tamanho = os.path.getsize(entrada) / 1048576.0
-            sub = "%s  ·  %.1f MB" % (os.path.basename(entrada), tamanho)
-        except OSError:
-            sub = os.path.basename(entrada)
-        tk.Label(self.raiz, text=sub, bg=self.COR_FUNDO, fg=self.COR_SUB,
-                 font=("Segoe UI", 10)).pack(anchor="w", padx=20)
-
-        self.corpo = tk.Frame(self.raiz, bg=self.COR_FUNDO)
-        self.corpo.pack(fill="both", expand=True, padx=20, pady=12)
-
-        self._img_comprimir = _png("btn_comprimir.png")
-        self._img_dividir = _png("btn_dividir.png")
-
-        self._mostra("escolha")
+                         foreground=self.COR_TEXTO, font=("Segoe UI", 9))
+        estilo.configure("Card.TLabel", background=self.COR_CARTAO,
+                         foreground=self.COR_SUB, font=("Segoe UI", 9))
+        estilo.configure("Card.TCheckbutton", background=self.COR_CARTAO,
+                         foreground=self.COR_TEXTO, font=("Segoe UI", 9))
+        estilo.map("Card.TCheckbutton",
+                   background=[("active", self.COR_CARTAO)])
+        estilo.configure("Card.TCombobox", fieldbackground="#F8FAFC",
+                         background="#F8FAFC", foreground=self.COR_TEXTO,
+                         bordercolor=self.COR_BORDA, arrowcolor=self.COR_SUB,
+                         padding=(4, 2), font=("Segoe UI", 9))
+        estilo.map("Card.TCombobox",
+                   fieldbackground=[("readonly", "#F8FAFC"),
+                                    ("disabled", "#F1F5F9")],
+                   foreground=[("disabled", "#94A3B8")])
+        estilo.configure("Card.TSpinbox", fieldbackground="#F8FAFC",
+                         background="#F8FAFC", foreground=self.COR_TEXTO,
+                         bordercolor=self.COR_BORDA, arrowcolor=self.COR_SUB,
+                         padding=(4, 2), font=("Segoe UI", 9))
+        estilo.configure("TProgressbar", troughcolor="#E2E8F0",
+                         background=self.COR_ACENTO, thickness=8)
 
     # -- navegação ----------------------------------------------------------
     def _limpa_corpo(self):
         for filho in self.corpo.winfo_children():
             filho.destroy()
 
-    GEOMETRIAS = {"escolha": "560x400", "comprimir": "440x300",
-                  "dividir": "560x390"}
-
-    def _mostra(self, tela):
-        self._limpa_corpo()
-        self.raiz.geometry(self.GEOMETRIAS[tela])
-        {"escolha": self._tela_escolha,
-         "comprimir": self._tela_comprimir,
-         "dividir": self._tela_dividir}[tela]()
+    def _ajusta_janela(self):
+        self.raiz.geometry("")
+        self.raiz.update_idletasks()
 
     def _fechar(self):
         if self.ocupado:
@@ -218,99 +279,106 @@ class Janela:
         except Exception:
             pass
 
-    # -- tela 1: escolha ----------------------------------------------------
-    def _cartao(self, pai, imagem, texto, reserva, comando):
+    # -- tela única em seções (extensível) ----------------------------------
+    def _cria_secao(self, pai, titulo, cor_hover, imagem, reserva, comando):
+        """Cria uma seção compacta com título, botão justo ao ícone e área de opções."""
         tk = self._tk
-        botao = tk.Button(pai, bg=self.COR_CARTAO,
-                          activebackground="#E9EDFF", relief="flat", bd=0,
-                          padx=12, pady=14, cursor="hand2", command=comando)
+        card = tk.Frame(pai, bg=self.COR_CARTAO,
+                        highlightbackground=self.COR_BORDA,
+                        highlightcolor=cor_hover,
+                        highlightthickness=1, padx=12, pady=10)
+
+        tk.Label(card, text=titulo, bg=self.COR_CARTAO, fg=self.COR_TEXTO,
+                 font=("Segoe UI Semibold", 10)).pack(anchor="center")
+
         if imagem is not None:
-            tk.Label(botao, image=imagem, bg=self.COR_CARTAO).pack()
+            btn = tk.Button(card, image=imagem, bg=self.COR_CARTAO,
+                            activebackground=self.COR_CARTAO,
+                            relief="flat", bd=0, highlightthickness=0,
+                            padx=0, pady=0, cursor="hand2", command=comando)
         else:
-            tk.Label(botao, text=reserva, bg=self.COR_CARTAO,
-                     fg=self.COR_ACENTO,
-                     font=("Segoe UI Emoji", 40)).pack()
-        tk.Label(botao, text=texto, bg=self.COR_CARTAO, fg=self.COR_TEXTO,
-                 font=("Segoe UI Semibold", 12)).pack(pady=(8, 0))
-        return botao
+            btn = tk.Button(card, text=reserva, bg=cor_hover,
+                            fg=self.COR_ACENTO_FG, activebackground=cor_hover,
+                            activeforeground=self.COR_ACENTO_FG,
+                            relief="flat", bd=0, highlightthickness=0,
+                            padx=10, pady=4, font=("Segoe UI Emoji", 22),
+                            cursor="hand2", command=comando)
+        btn.pack(pady=(6, 8))
+        btn.bind("<Enter>", lambda _e: card.configure(highlightbackground=cor_hover))
+        btn.bind("<Leave>", lambda _e: card.configure(highlightbackground=self.COR_BORDA))
+
+        opcoes = tk.Frame(card, bg=self.COR_CARTAO)
+        opcoes.pack(fill="x")
+        return card, btn, opcoes
+
+    def _secao_comprimir(self, pai):
+        tk, ttk = self._tk, self._ttk
+        card, btn, opcoes = self._cria_secao(
+            pai, "Comprimir", self.COR_ACENTO,
+            self._img_comprimir, "🗜", self._vai_comprimir)
+        self.btn_comprimir = btn
+
+        linha = tk.Frame(opcoes, bg=self.COR_CARTAO)
+        linha.pack(anchor="center")
+        tk.Label(linha, text="Nível", bg=self.COR_CARTAO, fg=self.COR_SUB,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 6))
+        self.cmb_nivel_c = ttk.Combobox(
+            linha, values=ROTULOS_NIVEL, state="readonly", width=7,
+            textvariable=self.nivel_c_rotulo, style="Card.TCombobox")
+        self.cmb_nivel_c.pack(side="left")
+        return card
+
+    def _secao_dividir(self, pai):
+        tk, ttk = self._tk, self._ttk
+        card, btn, opcoes = self._cria_secao(
+            pai, "Dividir", self.COR_ACENTO_DIV,
+            self._img_dividir, "✂", self._vai_dividir)
+        self.btn_dividir = btn
+
+        linha1 = tk.Frame(opcoes, bg=self.COR_CARTAO)
+        linha1.pack(anchor="center")
+        tk.Label(linha1, text="Máx.", bg=self.COR_CARTAO, fg=self.COR_SUB,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(0, 5))
+        self.spin_limite = ttk.Spinbox(
+            linha1, from_=1.0, to=2000.0, increment=0.1, format="%.1f",
+            width=5, textvariable=self.limite, style="Card.TSpinbox")
+        self.spin_limite.pack(side="left")
+        tk.Label(linha1, text="MB", bg=self.COR_CARTAO, fg=self.COR_SUB,
+                 font=("Segoe UI", 9)).pack(side="left", padx=(4, 0))
+
+        linha2 = tk.Frame(opcoes, bg=self.COR_CARTAO)
+        linha2.pack(anchor="center", pady=(6, 0))
+        self.chk_dividir_comprimir = ttk.Checkbutton(
+            linha2, text="Comprimir", variable=self.chk_comprimir,
+            command=self._alterna_niveis, style="Card.TCheckbutton")
+        self.chk_dividir_comprimir.pack(side="left")
+        self.cmb_nivel_d = ttk.Combobox(
+            linha2, values=ROTULOS_NIVEL, state="disabled", width=6,
+            textvariable=self.nivel_d_rotulo, style="Card.TCombobox")
+        self.cmb_nivel_d.pack(side="left", padx=(6, 0))
+        self._alterna_niveis()
+        return card
 
     def _tela_escolha(self):
-        linha = self._tk.Frame(self.corpo, bg=self.COR_FUNDO)
-        linha.pack(expand=True, fill="both")
-        linha.columnconfigure((0, 1), weight=1, uniform="opcao")
-        self._cartao(linha, self._img_comprimir, "Comprimir", "🗜",
-                     lambda: self._mostra("comprimir")).grid(
-                         row=0, column=0, sticky="nsew", padx=(0, 8))
-        self._cartao(linha, self._img_dividir, "Dividir", "✂",
-                     lambda: self._mostra("dividir")).grid(
-                         row=0, column=1, sticky="nsew", padx=(8, 0))
+        self._limpa_corpo()
+        self.grade = self._tk.Frame(self.corpo, bg=self.COR_FUNDO)
+        self.grade.pack(fill="both", expand=True)
 
-    # -- tela 2a: comprimir -------------------------------------------------
-    def _tela_comprimir(self):
-        import tkinter as tk
-        from tkinter import ttk
+        construtores = (self._secao_comprimir, self._secao_dividir)
+        self.secoes = []
+        for col, monta in enumerate(construtores):
+            card = monta(self.grade)
+            padx = (0, 8) if col < len(construtores) - 1 else (0, 0)
+            card.grid(row=0, column=col, sticky="nsew", padx=padx)
+            self.secoes.append(card)
 
-        for nivel in NIVEIS:
-            ttk.Radiobutton(self.corpo, text=nivel, value=nivel,
-                            variable=self.nivel_c).pack(anchor="w", pady=3)
-        self._rodape(self.corpo,
-                     [("Comprimir", self._vai_comprimir, True),
-                      ("Voltar", lambda: self._mostra("escolha"), False)])
-
-    # -- tela 2b: dividir ---------------------------------------------------
-    def _tela_dividir(self):
-        import tkinter as tk
-        from tkinter import ttk
-
-        linha = ttk.Frame(self.corpo)
-        linha.pack(fill="x", pady=(2, 6))
-        ttk.Label(linha, text="Tamanho máximo de cada parte").pack(side="left")
-        ttk.Spinbox(linha, from_=1.0, to=2000.0, increment=0.1,
-                    format="%.1f", width=6,
-                    textvariable=self.limite).pack(side="left", padx=(8, 4))
-        ttk.Label(linha, text="MB").pack(side="left")
-
-        chk = ttk.Checkbutton(self.corpo, text="Comprimir antes de dividir",
-                              variable=self.chk_comprimir,
-                              command=self._alterna_niveis)
-        chk.pack(anchor="w", pady=(8, 0))
-
-        self.frame_niveis_d = ttk.Frame(self.corpo)
-        for nivel in NIVEIS:
-            ttk.Radiobutton(self.frame_niveis_d, text=nivel, value=nivel,
-                            variable=self.nivel_d).pack(side="left",
-                                                        padx=(0, 12))
-        self._alterna_niveis()
-        self._rodape(self.corpo,
-                     [("Dividir", self._vai_dividir, True),
-                      ("Voltar", lambda: self._mostra("escolha"), False)])
+        self._ajusta_janela()
 
     def _alterna_niveis(self):
         if self.chk_comprimir.get():
-            if not self.frame_niveis_d.winfo_manager():
-                self.frame_niveis_d.pack(anchor="w", pady=(6, 0))
+            self.cmb_nivel_d.configure(state="readonly")
         else:
-            self.frame_niveis_d.pack_forget()
-
-    def _rodape(self, pai, botoes):
-        import tkinter as tk
-
-        barra = tk.Frame(pai, bg=self.COR_FUNDO)
-        barra.pack(fill="x", pady=(16, 0))
-        for texto, comando, primario in botoes:
-            if primario:
-                tk.Button(barra, text=texto, bg=self.COR_ACENTO,
-                          fg=self.COR_ACENTO_FG, activebackground="#2B39A8",
-                          activeforeground=self.COR_ACENTO_FG,
-                          relief="flat", padx=18, pady=8,
-                          font=("Segoe UI Semibold", 10), cursor="hand2",
-                          command=comando).pack(side="right", padx=(8, 0))
-            else:
-                tk.Button(barra, text=texto, bg=self.COR_CARTAO,
-                          fg=self.COR_TEXTO, activebackground="#E9EDFF",
-                          relief="flat", padx=18, pady=8,
-                          font=("Segoe UI", 10), cursor="hand2",
-                          command=comando).pack(side="right")
+            self.cmb_nivel_d.configure(state="disabled")
 
     # -- progresso ----------------------------------------------------------
     def _vai_comprimir(self):
@@ -333,42 +401,44 @@ class Janela:
                                          comprimir, nivel, log))
 
     def _aviso_linha(self, msg):
-        import tkinter as tk
-
+        tk = self._tk
         aviso = getattr(self, "_aviso", None)
         if aviso is None or not aviso.winfo_exists():
             aviso = tk.Label(self.corpo, text="", bg=self.COR_FUNDO,
-                             fg="#B42318", font=("Segoe UI", 9),
-                             wraplength=500)
-            aviso.pack(anchor="w")
+                             fg=self.COR_ERRO, font=("Segoe UI", 9),
+                             wraplength=360)
+            aviso.pack(anchor="w", pady=(6, 0))
             self._aviso = aviso
         aviso.configure(text=msg)
+        self._ajusta_janela()
 
     def _tela_progresso(self, trabalho):
-        import tkinter as tk
-        from tkinter import ttk
+        tk, ttk = self._tk, self._ttk
 
         self._limpa_corpo()
-        self.raiz.geometry("620x380")
+        self.raiz.geometry("460x260")
         self.barra = ttk.Progressbar(self.corpo, mode="determinate",
                                      maximum=100)
-        self.barra.pack(fill="x")
+        self.barra.pack(fill="x", pady=(2, 0))
         self.lbl_msg = tk.Label(self.corpo, text="preparando…",
                                 bg=self.COR_FUNDO, fg=self.COR_TEXTO,
-                                font=("Segoe UI", 10), wraplength=500,
+                                font=("Segoe UI", 9), wraplength=430,
                                 justify="left")
         self.lbl_msg.pack(anchor="w", pady=(8, 0))
         self.txt_fim = tk.Text(self.corpo, height=6, wrap="word",
-                               relief="flat", bg=self.COR_FUNDO,
-                               font=("Segoe UI", 9))
+                               relief="flat", bg=self.COR_CARTAO,
+                               fg=self.COR_TEXTO, padx=8, pady=6,
+                               highlightbackground=self.COR_BORDA,
+                               highlightthickness=1, font=("Segoe UI", 9))
         self.txt_fim.configure(state="disabled")
         self.txt_fim.pack(fill="both", expand=True, pady=(8, 0))
         self.btn_fechar = tk.Button(self.corpo, text="Fechar",
                                     bg=self.COR_CARTAO, fg=self.COR_TEXTO,
-                                    relief="flat", padx=18, pady=8,
-                                    font=("Segoe UI", 10), state="disabled",
-                                    command=self._fechar)
-        self.btn_fechar.pack(anchor="e", pady=(10, 0))
+                                    highlightbackground=self.COR_BORDA,
+                                    highlightthickness=1, relief="flat",
+                                    padx=14, pady=5, font=("Segoe UI", 9),
+                                    state="disabled", command=self._fechar)
+        self.btn_fechar.pack(anchor="e", pady=(8, 0))
 
         self.ocupado = True
         self.trabalhando = True
@@ -432,8 +502,8 @@ class Janela:
                                                    pg._fmt(self.tempo_total)))
                     self.txt_fim.configure(
                         state="disabled",
-                        foreground="#B42318" if erro else "#13753b")
-                    self.btn_fechar.configure(state="normal")
+                        foreground=self.COR_ERRO if erro else "#13753b")
+                    self.btn_fechar.configure(state="normal", cursor="hand2")
                     self.resultado = 0 if ok else 1
         except queue.Empty:
             pass

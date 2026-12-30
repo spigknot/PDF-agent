@@ -37,6 +37,50 @@ def test_console_oculta_nao_faz_nada_fora_do_executavel():
     compress._console_oculta()          # sem frozen: no-op, não pode explodir
 
 
+def test_jbig2_chama_subprocess_sem_janela():
+    """jbig2.exe e' binario console: precisa de CREATE_NO_WINDOW em ambos modos."""
+    import subprocess
+    from types import SimpleNamespace
+    from PIL import Image
+    import compress
+
+    chamadas = []
+    orig_acha = compress._acha_jbig2
+    orig_run = subprocess.run
+
+    def fake_run(cmd, **kwargs):
+        chamadas.append((cmd, kwargs))
+        if "-b" in cmd:
+            base = cmd[cmd.index("-b") + 1]
+            with open(base + ".sym", "wb") as fh:
+                fh.write(b"G")
+            with open(base + ".0000", "wb") as fh:
+                fh.write(b"P")
+            return SimpleNamespace(stdout=b"", returncode=0)
+        return SimpleNamespace(stdout=b"JBIG2", returncode=0)
+
+    img = Image.new("1", (16, 16), 1)
+    try:
+        compress._acha_jbig2 = lambda: "jbig2.exe"
+        subprocess.run = fake_run
+        assert compress._jbig2_bytes(img, simbolico=False) == (None, b"JBIG2")
+        assert compress._jbig2_bytes(img, simbolico=True) == (b"G", b"P")
+    finally:
+        compress._acha_jbig2 = orig_acha
+        subprocess.run = orig_run
+
+    assert len(chamadas) == 2
+    for cmd, kw in chamadas:
+        assert kw.get("stdin") == subprocess.DEVNULL, cmd
+        if os.name == "nt":
+            flags = kw.get("creationflags", 0)
+            assert flags & subprocess.CREATE_NO_WINDOW, (
+                "jbig2.exe precisa de CREATE_NO_WINDOW para nao abrir terminal: %r" % (cmd,))
+            si = kw.get("startupinfo")
+            assert si is not None and (si.dwFlags & subprocess.STARTF_USESHOWWINDOW)
+            assert si.wShowWindow == subprocess.SW_HIDE
+
+
 # -- formatação / fases -----------------------------------------------------
 
 def test_fracao_por_fase():

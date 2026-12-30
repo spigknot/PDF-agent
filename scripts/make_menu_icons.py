@@ -1,12 +1,13 @@
-"""Gera os ícones dos dois botões da tela única do menu de contexto.
+"""Gera os ícones dos botões das seções do menu de contexto.
 
-- `btn_comprimir.png`: setas convergindo (compressão).
-- `btn_dividir.png`: tesoura sobre linha tracejada (divisão).
-Estilo: traço grosso índigo (#3445C8) sobre fundo transparente — legível a 48 px.
+- `btn_comprimir.png`: squircle índigo moderno com setas convergentes.
+- `btn_dividir.png`: squircle teal moderno com páginas separadas por linha de corte.
 
-Uso: py -3.11 scripts/make_menu_icons.py
+Renderizado em supersampling 4x (240x240 -> 60x60 LANCZOS) com preenchimento
+quase total para que o botão tenha exatamente o tamanho do ícone.
+
+Uso: python scripts/make_menu_icons.py
 """
-import math
 import os
 
 from PIL import Image, ImageDraw
@@ -15,56 +16,119 @@ RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PASTA = os.path.join(RAIZ, "assets")
 os.makedirs(PASTA, exist_ok=True)
 
-S = 192
-INDIGO = (52, 69, 200, 255)
+FINAL = 60
+ESCALA = 4
+S = FINAL * ESCALA  # 240x240 para antialiasing limpo
 
 
-def seta(draw, ponta, direcao, tamanho=44, largura=26):
-    """Triângulo + haste na direção (dx, dy) unitária terminando em `ponta`."""
-    dx, dy = direcao
-    px, py = ponta
-    perp = (-dy, dx)
-    base = (px - dx * tamanho, py - dy * tamanho)
-    draw.polygon([
-        ponta,
-        (base[0] + perp[0] * tamanho * 0.45, base[1] + perp[1] * tamanho * 0.45),
-        (base[0] - perp[0] * tamanho * 0.45, base[1] - perp[1] * tamanho * 0.45),
-    ], fill=INDIGO)
-    draw.line([base, (base[0] - dx * tamanho * 0.9, base[1] - dy * tamanho * 0.9)],
-              fill=INDIGO, width=largura)
+def _lerp(a, b, t):
+    return int(round(a + (b - a) * t))
+
+
+def _squircle(cor_topo, cor_base, raio=56, margem=2):
+    """Fundo arredondado com gradiente diagonal suave e brilho interno limpo."""
+    grad = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    px = grad.load()
+    denom = float(2 * (S - 1))
+    for y in range(S):
+        for x in range(S):
+            t = (x * 0.45 + y * 1.55) / denom
+            t = max(0.0, min(1.0, t))
+            px[x, y] = (
+                _lerp(cor_topo[0], cor_base[0], t),
+                _lerp(cor_topo[1], cor_base[1], t),
+                _lerp(cor_topo[2], cor_base[2], t),
+                255,
+            )
+
+    mascara = Image.new("L", (S, S), 0)
+    md = ImageDraw.Draw(mascara)
+    md.rounded_rectangle((margem, margem, S - 1 - margem, S - 1 - margem),
+                         radius=raio, fill=255)
+
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    img.paste(grad, (0, 0), mascara)
+
+    # destaque interno sutil via alpha_composite (sem halo na borda)
+    brilho = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    bd = ImageDraw.Draw(brilho)
+    bd.rounded_rectangle((margem + 4, margem + 4, S - 5 - margem, S - 5 - margem),
+                         radius=raio - 4, outline=(255, 255, 255, 48), width=4)
+    return Image.alpha_composite(img, brilho)
+
+
+def _seta_vertical(draw, cx, y_inicio, y_ponta, cor, espessura=16, asa=26):
+    """Seta limpa vertical com pontas arredondadas (estilo Lucide/Fluent)."""
+    direcao = 1 if y_ponta > y_inicio else -1
+    y_haste_fim = y_ponta - direcao * 6
+    draw.line([(cx, y_inicio), (cx, y_haste_fim)], fill=cor, width=espessura)
+    r = espessura // 2
+    draw.ellipse((cx - r, y_inicio - r, cx + r, y_inicio + r), fill=cor)
+    # chevron na ponta
+    y_asa = y_ponta - direcao * asa
+    draw.line([(cx - asa, y_asa), (cx, y_ponta), (cx + asa, y_asa)],
+              fill=cor, width=espessura, joint="curve")
+    for px, py in ((cx - asa, y_asa), (cx + asa, y_asa), (cx, y_ponta)):
+        draw.ellipse((px - r, py - r, px + r, py + r), fill=cor)
 
 
 def comprimir():
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    """Ícone de compressão: duas setas verticais convergindo para a barra central."""
+    img = _squircle((79, 70, 229), (49, 46, 179))  # índigo vibrante
     d = ImageDraw.Draw(img)
-    seta(d, (S // 2 - 8, S // 2), (1, 0))
-    seta(d, (S // 2 + 8, S // 2), (-1, 0))
-    return img
+    branco = (255, 255, 255, 255)
+    suave = (255, 255, 255, 190)
+    cx = S // 2
+
+    # barra central (documento comprimido, via alpha_composite)
+    camada = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(camada)
+    cd.rounded_rectangle((46, cx - 9, S - 46, cx + 9), radius=9, fill=suave)
+    img = Image.alpha_composite(img, camada)
+    d = ImageDraw.Draw(img)
+    # seta de cima apontando para baixo
+    _seta_vertical(d, cx, 40, cx - 26, branco, espessura=16, asa=26)
+    # seta de baixo apontando para cima
+    _seta_vertical(d, cx, S - 40, cx + 26, branco, espessura=16, asa=26)
+
+    return img.resize((FINAL, FINAL), Image.Resampling.LANCZOS)
 
 
 def dividir():
-    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    """Ícone de divisão: duas páginas separadas por linha de corte tracejada."""
+    img = _squircle((13, 148, 136), (15, 118, 110))  # teal moderno
     d = ImageDraw.Draw(img)
-    # linha tracejada do corte
-    for y in range(14, S - 10, 26):
-        d.rounded_rectangle((S // 2 - 4, y, S // 2 + 4, y + 15),
-                            radius=4, fill=(140, 155, 220, 255))
-    # tesoura: dois anéis + lâminas cruzadas até a linha de corte
-    d.ellipse((26, 34, 66, 74), outline=INDIGO, width=11)
-    d.ellipse((26, 118, 66, 158), outline=INDIGO, width=11)
-    d.line([(62, 54), (S // 2 - 4, 96)], fill=INDIGO, width=13, joint="curve")
-    d.line([(62, 138), (S // 2 - 4, 96)], fill=INDIGO, width=13, joint="curve")
-    # rosca
-    d.ellipse((82, 86, 102, 106), fill=INDIGO)
-    return img
+    branco = (255, 255, 255, 255)
+    suave = (255, 255, 255, 175)
+    cx = S // 2
+
+    # duas metades de página (esquerda e direita)
+    d.rounded_rectangle((32, 54, cx - 20, S - 54), radius=14,
+                        outline=branco, width=11)
+    d.rounded_rectangle((cx + 20, 54, S - 32, S - 54), radius=14,
+                        outline=branco, width=11)
+    # linhas sutis de conteúdo dentro das metades (via alpha_composite)
+    camada = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(camada)
+    for y in (92, 120, 148):
+        cd.rounded_rectangle((52, y - 4, cx - 36, y + 4), radius=4, fill=suave)
+        cd.rounded_rectangle((cx + 36, y - 4, S - 52, y + 4), radius=4, fill=suave)
+    img = Image.alpha_composite(img, camada)
+    d = ImageDraw.Draw(img)
+    # linha de corte vertical tracejada no centro
+    for y in range(40, S - 44, 38):
+        d.rounded_rectangle((cx - 5, y, cx + 5, y + 20), radius=5, fill=branco)
+
+    return img.resize((FINAL, FINAL), Image.Resampling.LANCZOS)
 
 
 def main():
     for nome, img in (("btn_comprimir.png", comprimir()),
                       ("btn_dividir.png", dividir())):
         caminho = os.path.join(PASTA, nome)
-        img.save(caminho)
-        print("%-20s %8d B" % (nome, os.path.getsize(caminho)))
+        img.save(caminho, optimize=True)
+        print("%-20s %dx%d  %6d B" % (nome, img.width, img.height,
+                                      os.path.getsize(caminho)))
 
 
 if __name__ == "__main__":

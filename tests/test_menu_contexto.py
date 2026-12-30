@@ -1,11 +1,11 @@
-"""O item único do menu de contexto tem de abrir a tela única (comprimir|dividir).
+"""O item único do menu de contexto abre a tela única em seções (Comprimir | Dividir).
 
-Cadeia: HKCU\\...\\shell\\PDFagent\\command (gravada pelo .iss, SEM submenu) →
-`cli.main` → `commands.menu.main` → telas (escolha/comprimir/dividir) →
+Cadeia: HKCU\...\shell\PDFagent\command (gravada pelo .iss, SEM submenu) →
+`cli.main` → `commands.menu.main` → tela única em seções (sem telas intermediárias) →
 `compress._in_place` / `commands.split.dividir` (motores inalterados).
 
-Se o registro voltar a ter submenu, o `menu` sumir do cli ou a tela deixar
-de delegar aos motores, estes testes pegam antes do release.
+Se o registro voltar a ter submenu, o `menu` sumir do cli, as telas intermediárias
+voltarem ou a tela deixar de delegar aos motores, estes testes pegam antes do release.
 """
 import os
 import sys
@@ -44,15 +44,34 @@ def test_cli_despacha_menu_para_o_modulo_certo():
     assert cli.COMMANDS["menu"]["shim"] is None
 
 
-def test_tela_tem_as_tres_telas_e_os_dois_botoes():
+def test_tela_unica_em_secoes_sem_telas_intermediarias():
     fonte = _fonte("commands/menu.py")
-    for tela in ("_tela_escolha", "_tela_comprimir", "_tela_dividir",
-                 "_tela_progresso", "_vai_comprimir", "_vai_dividir"):
-        assert tela in fonte, "tela ausente: %s" % tela
+    for simbolo in ("_tela_escolha", "_secao_comprimir", "_secao_dividir",
+                    "_tela_progresso", "_vai_comprimir", "_vai_dividir"):
+        assert simbolo in fonte, "símbolo ausente: %s" % simbolo
+    # as telas intermediárias deixaram de existir
+    assert "def _tela_comprimir" not in fonte
+    assert "def _tela_dividir" not in fonte
     assert "Comprimir" in fonte and "Dividir" in fonte
     assert "btn_comprimir.png" in fonte and "btn_dividir.png" in fonte
     assert os.path.exists(os.path.join(RAIZ, "assets", "btn_comprimir.png"))
     assert os.path.exists(os.path.join(RAIZ, "assets", "btn_dividir.png"))
+
+
+def test_rotulos_niveis_em_portugues_em_toda_ui():
+    from commands import menu
+    import app
+    import progresso
+
+    assert menu.ROTULOS_NIVEL == ("Baixo", "Médio", "Alto")
+    assert menu.ROTULO_PARA_NIVEL == {
+        "Baixo": "low", "Médio": "recommended", "Alto": "extreme",
+    }
+    rotulos_app = [rotulo for _, rotulo, _ in app.NIVEIS]
+    assert rotulos_app == ["Baixo", "Médio", "Alto"], rotulos_app
+    assert [progresso.NIVEIS_ROTULOS[n] for n in progresso.NIVEIS] == [
+        "Baixo", "Médio", "Alto",
+    ]
 
 
 def test_limite_padrao_1_6_e_validacao():
@@ -101,27 +120,44 @@ def test_executar_delega_aos_motores():
         compress._in_place, splitmod.dividir = salva_in_place, salva_dividir
 
 
-def test_janela_abre_na_escolha():
-    """Abre a tela de verdade, confere os dois botões e fecha sem mainloop."""
+def test_janela_abre_em_secoes_com_dropdowns_e_botoes_justos():
+    """Abre a janela, valida seções, dropdown padrão Médio, dividir e botões justos."""
     from commands import menu
 
-    janela = menu.Janela.__new__(menu.Janela)
-    import tkinter as tk
-
-    janela.__init__("x.pdf")
+    janela = menu.Janela("x.pdf")
     try:
-        textos = set()
-        pilha = list(janela.corpo.winfo_children())
-        while pilha:
-            w = pilha.pop()
-            try:
-                if w.winfo_class() == "Label" and w.cget("text") in (
-                        "Comprimir", "Dividir"):
-                    textos.add(w.cget("text"))
-            except Exception:
-                pass
-            pilha.extend(w.winfo_children())
-        assert textos == {"Comprimir", "Dividir"}, sorted(textos)
+        janela.raiz.update_idletasks()
+        assert len(janela.secoes) == 2
+        # dropdown de comprimir: Baixo / Médio / Alto, padrão Médio -> recommended
+        assert tuple(janela.cmb_nivel_c.cget("values")) == ("Baixo", "Médio", "Alto")
+        assert janela.nivel_c_rotulo.get() == "Médio"
+        assert janela.nivel_c.get() == "recommended"
+        janela.nivel_c_rotulo.set("Alto")
+        assert janela.nivel_c.get() == "extreme"
+        janela.nivel_c_rotulo.set("Baixo")
+        assert janela.nivel_c.get() == "low"
+
+        # dividir na mesma tela: limite padrão 1.6, comprimir desmarcado e dropdown desabilitado
+        assert janela.limite.get() == "1.6"
+        assert janela.chk_comprimir.get() is False
+        assert str(janela.cmb_nivel_d.cget("state")) == "disabled"
+        janela.chk_comprimir.set(True)
+        janela._alterna_niveis()
+        assert str(janela.cmb_nivel_d.cget("state")) == "readonly"
+        assert janela.nivel_d_rotulo.get() == "Médio"
+        assert janela.nivel_d.get() == "recommended"
+
+        # botões justos ao ícone (sem folga extra)
+        if janela._img_comprimir is not None:
+            iw = janela._img_comprimir.width()
+            ih = janela._img_comprimir.height()
+            assert janela.btn_comprimir.winfo_reqwidth() <= iw + 4
+            assert janela.btn_comprimir.winfo_reqheight() <= ih + 4
+        if janela._img_dividir is not None:
+            iw = janela._img_dividir.width()
+            ih = janela._img_dividir.height()
+            assert janela.btn_dividir.winfo_reqwidth() <= iw + 4
+            assert janela.btn_dividir.winfo_reqheight() <= ih + 4
     finally:
         janela.raiz.destroy()
 

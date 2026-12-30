@@ -17,9 +17,9 @@ import compress
 from updater import protocol
 
 NIVEIS = [
-    ("extreme", "Extreme", "Menos qualidade, alta compressão"),
-    ("recommended", "Recommended", "Boa qualidade, boa compressão"),
-    ("low", "Low", "Alta qualidade, menos compressão"),
+    ("low", "Baixo", "Alta qualidade, menos compressão"),
+    ("recommended", "Médio", "Boa qualidade, boa compressão"),
+    ("extreme", "Alto", "Menos qualidade, alta compressão"),
 ]
 
 

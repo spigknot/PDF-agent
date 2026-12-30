@@ -27,6 +27,8 @@ def _build(onedir=False, debug=False):
         "--name", NOME,
         "--icon", os.path.join(RAIZ, "assets", "pdfagent.ico"),
         "--add-data", os.path.join(RAIZ, "assets", "pdfagent.ico") + os.pathsep + ".",
+        "--add-data", os.path.join(RAIZ, "assets", "btn_comprimir.png") + os.pathsep + ".",
+        "--add-data", os.path.join(RAIZ, "assets", "btn_dividir.png") + os.pathsep + ".",
         "--distpath", os.path.join(RAIZ, "dist"),
         "--workpath", os.path.join(RAIZ, "build"),
         "--specpath", os.path.join(RAIZ, "build"),

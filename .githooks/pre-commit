@@ -1,0 +1,18 @@
+#!/usr/bin/env sh
+set -e
+
+PYTHON_BIN=""
+if command -v python >/dev/null 2>&1; then
+  PYTHON_BIN="python"
+elif command -v py >/dev/null 2>&1; then
+  PYTHON_BIN="py -3.11"
+else
+  echo "[pre-commit] ERRO: Python nao encontrado no PATH." >&2
+  exit 1
+fi
+
+echo "[pre-commit] verificando MODULE-MAP.md, AGENTS.md e .ignore..."
+$PYTHON_BIN scripts/check_module_map.py
+
+echo "[pre-commit] rodando testes de contrato do mapa..."
+$PYTHON_BIN tests/test_module_map.py

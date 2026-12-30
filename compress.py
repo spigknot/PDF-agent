@@ -54,7 +54,7 @@ _sem_risco_kernel = False
 _CLIPADOS = set()
 
 # Versao do aplicativo (mostrada por --version e usada no build do .exe)
-VERSAO = "1.3.7"
+VERSAO = "1.3.8"
 
 LEVELS = {
     # Low (0): base = perfil Default (tudo desligado) + overrides abaixo.
@@ -1355,6 +1355,27 @@ def _acha_jbig2():
     return None
 
 
+def _subprocess_oculto_kwargs():
+    """Opcoes de subprocess para nao abrir janela de terminal no Windows.
+
+    `jbig2.exe` e' binario console (WINDOWS_CUI). Quando chamado a partir do
+    `.exe --windowed`, de `pythonw.exe` ou dos workers GUI de
+    `ProcessPoolExecutor` (que nao herdam console), cada chamada sem
+    `CREATE_NO_WINDOW` faz o Windows abrir uma janela de terminal — dezenas
+    ou centenas em documentos com muitas imagens bitonais.
+    """
+    if os.name != "nt":
+        return {}
+    import subprocess
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = subprocess.SW_HIDE
+    return {
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        "startupinfo": si,
+    }
+
+
 def _jbig2_bytes(img1, simbolico=False, tmpdir=None):
     """Codifica imagem '1' em JBIG2 usando o jbig2enc, se estiver instalado.
 
@@ -1376,6 +1397,7 @@ def _jbig2_bytes(img1, simbolico=False, tmpdir=None):
     exe = _acha_jbig2()
     if not exe:
         return None
+    extra = _subprocess_oculto_kwargs()
     d = None
     try:
         d = tempfile.mkdtemp(prefix="cpdf_jbig2_")
@@ -1385,7 +1407,8 @@ def _jbig2_bytes(img1, simbolico=False, tmpdir=None):
             saida = os.path.join(d, "out")
             # -s: symbols file (.sym, usado como /JBIG2Globals) | -p: PDF mode
             subprocess.run([exe, "-s", "-p", "-b", saida, entrada],
-                           check=True, capture_output=True, timeout=120)
+                           check=True, stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=120, **extra)
             glob = saida + ".sym"
             pag = saida + ".0000"
             if not (os.path.exists(glob) and os.path.exists(pag)):
@@ -1396,7 +1419,8 @@ def _jbig2_bytes(img1, simbolico=False, tmpdir=None):
                 p = f.read()
             return (g or None), p
         proc = subprocess.run([exe, "-p", entrada], check=True,
-                              capture_output=True, timeout=120)
+                              stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=120, **extra)
         p = proc.stdout
         if not p:
             return None

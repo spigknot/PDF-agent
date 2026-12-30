@@ -51,6 +51,9 @@ LIMITE_MAXIMO_MB = 2000.0
 #: níveis de compressão oferecidos quando a caixa "Comprimir" é marcada
 NIVEIS = ("low", "recommended", "extreme")
 
+#: rótulos exibidos na interface (valores internos preservados para CLI/motor)
+NIVEIS_ROTULOS = {"low": "Baixo", "recommended": "Médio", "extreme": "Alto"}
+
 
 def _fmt(segundos):
     """12,3 s  |  1:02,3  |  1:02:03"""
@@ -158,7 +161,8 @@ class Janela:
         self.frame_niveis = ttk.Frame(self.frame_prompt)
         self.var_nivel = tk.StringVar(value=nivel_inicial)
         for nivel in NIVEIS:
-            ttk.Radiobutton(self.frame_niveis, text=nivel, value=nivel,
+            ttk.Radiobutton(self.frame_niveis, text=NIVEIS_ROTULOS[nivel],
+                            value=nivel,
                             variable=self.var_nivel).pack(side="left", padx=(0, 12))
 
         acoes = ttk.Frame(self.frame_prompt)
